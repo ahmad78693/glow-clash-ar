@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glow Clash AR</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap">
+<style>
+:root{--bg:#070611;--ink:#f3f0ff;--you:#35f0ff;--foe:#ff3d9a;--warn:#ff2d4d;--dim:#a39dcf}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:'Chakra Petch',system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+#cam,#c,#vig{position:fixed;inset:0;width:100%;height:100%}
+#cam{object-fit:cover;background:var(--bg)}
+#vig{pointer-events:none;opacity:0;box-shadow:inset 0 0 110px 30px var(--warn)}
+#hud{position:fixed;left:0;right:0;top:calc(12px + env(safe-area-inset-top,0px));padding:0 calc(16px + env(safe-area-inset-right,0px)) 0 calc(16px + env(safe-area-inset-left,0px));display:flex;align-items:center;gap:14px;pointer-events:none;font-weight:700}
+.bar{flex:0 0 34vw;height:10px;border:2px solid var(--you);border-radius:6px;overflow:hidden;background:#0007}
+.bar i{display:block;height:100%;width:100%;background:var(--you);box-shadow:0 0 12px var(--you)}
+#kills{margin-left:auto;color:var(--foe);text-shadow:0 0 10px var(--foe);font-size:20px}
+#ammo{color:var(--you);font-size:20px;min-width:2.2em;text-align:right}
+button{font:inherit;color:var(--ink);cursor:pointer}
+#fire,#reload{position:fixed;bottom:calc(26px + env(safe-area-inset-bottom,0px));border-radius:50%;border:3px solid var(--you);background:#35f0ff22;box-shadow:0 0 18px var(--you),inset 0 0 18px #35f0ff55;font-weight:700}
+#fire{right:calc(22px + env(safe-area-inset-right,0px));width:104px;height:104px;font-size:20px}
+#fire:active{background:#35f0ff66}
+#reload{left:calc(22px + env(safe-area-inset-left,0px));width:72px;height:72px;font-size:13px;border-color:var(--dim);box-shadow:none;background:#0008}
+#tip{position:fixed;left:50%;top:calc(52px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:#000a;padding:6px 12px;border-radius:8px;font-size:13px;pointer-events:none;text-align:center;max-width:86vw}
+.ov{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:28px 26px calc(28px + env(safe-area-inset-bottom,0px));background:radial-gradient(120% 70% at 85% 0,#ff3d9a33,transparent 60%),radial-gradient(120% 70% at 10% 100%,#35f0ff2e,transparent 60%),var(--bg);overflow:auto}
+h1{margin:0 0 14px;font-size:clamp(44px,min(16vw,15vh),88px);line-height:.92;font-weight:700;letter-spacing:-.02em}
+h1 span:first-child{color:var(--you);text-shadow:0 0 24px var(--you)}
+h1 span:nth-child(2){color:var(--foe);text-shadow:0 0 24px var(--foe)}
+h1 small{font-size:.32em;letter-spacing:.08em;color:var(--ink)}
+p{margin:0 0 12px;max-width:34ch;line-height:1.45;color:var(--dim);font-size:16px}
+.go{margin-top:10px;align-self:flex-start;padding:15px 26px;border-radius:10px;border:2px solid var(--you);background:#35f0ff1f;font-weight:700;font-size:18px;box-shadow:0 0 18px #35f0ff66}
+.stats{display:flex;gap:26px;margin:6px 0 14px;font-size:15px;color:var(--dim)}
+.stats b{display:block;font-size:30px;color:var(--ink)}
+#rot{position:fixed;inset:0;z-index:50;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px;background:var(--bg);font-size:22px;font-weight:700}#rot p{color:var(--dim);font-size:15px;margin-top:10px;font-weight:500}
+@media (orientation:portrait){body.play #rot{display:flex}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+<div id="vig"></div>
+<div id="hud" hidden><div class="bar"><i id="hp"></i></div><div id="kills">0/1</div><div id="ammo">12</div></div>
+<div id="tip" hidden></div>
+<div id="rot">Turn your phone sideways<p>If the screen does not rotate, switch on auto-rotate in your phone settings.</p></div>
+<button id="reload" hidden>Reload</button>
+<button id="fire" hidden>Fire</button>
+<div id="ov" class="ov">
+  <h1><span>Glow</span><br><span>Clash</span> <small>AR</small></h1>
+  <p>Point your camera at a friend. The AI spots them and marks them as the enemy. Put the crosshair on them and tap Fire.</p>
+  <p>Play only with friends who agree. The camera image stays on your phone.</p>
+  <button class="go" id="go">Start with camera</button>
+  <p id="msg" style="margin-top:14px;font-size:14px;color:var(--ink)"></p>
+  <p style="font-size:13px">Prototype v0.3 (landscape). Single phone test, no multiplayer yet.</p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const cam=$('cam'),cv=$('c'),g=cv.getContext('2d');
+let W,H,D=Math.min(window.devicePixelRatio||1,2);
+function rs(){W=innerWidth;H=innerHeight;cv.width=W*D;cv.height=H*D;g.setTransform(D,0,0,D,0,0)}
+addEventListener('resize',rs);rs();
+const WIN=1,MAXA=12,YOU='#35f0ff',FOE='#ff3d9a';
+let st='menu',model=null,ac=null,running=false,people=[],pops=[];
+let hp,ammo,kills,shots,hits,rec,beam,reloadT,cd,hitFlash,t0,last,tipT=0;
+function beep(f,d,ty,v){if(!ac)return;try{const o=ac.createOscillator(),n=ac.createGain();o.type=ty||'square';o.frequency.value=f;n.gain.value=v||.05;n.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);o.connect(n);n.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(_){}}
+const vib=ms=>{try{navigator.vibrate&&navigator.vibrate(ms)}catch(_){}};
+function tip(t,s){const el=$('tip');el.textContent=t;el.hidden=false;tipT=s}
+function reset(){hp=100;ammo=MAXA;kills=0;shots=0;hits=0;rec=0;beam=0;reloadT=0;cd=0;hitFlash=0;people=[];pops=[];t0=performance.now()}
+// Multiplayer hook: call takeHit(damage) when the other phone reports a hit on you.
+function takeHit(d){if(st!=='play')return;hp=Math.max(0,hp-d);hitFlash=1;beep(140,.2,'sawtooth',.08);vib(70);if(hp<=0)finish(false)}
+function upd(dets){
+  const vw=cam.videoWidth,vh=cam.videoHeight;if(!vw)return;
+  const s=Math.max(W/vw,H/vh),ox=(W-vw*s)/2,oy=(H-vh*s)/2,now=performance.now();
+  for(const d of dets){
+    if(d.class!=='person')continue;
+    const b={x:d.bbox[0]*s+ox,y:d.bbox[1]*s+oy,w:d.bbox[2]*s,h:d.bbox[3]*s};
+    const cx=b.x+b.w/2,cy=b.y+b.h/2;let m=null,bd=W*.35;
+    for(const p of people){const k=Math.hypot(p.x+p.w/2-cx,p.y+p.h/2-cy);if(k<bd){bd=k;m=p}}
+    if(m){m.tx=b.x;m.ty=b.y;m.tw=b.w;m.th=b.h;m.seen=now}else people.push({...b,tx:b.x,ty:b.y,tw:b.w,th:b.h,hp:100,fl:0,seen:now});
+  }
+  people=people.filter(p=>now-p.seen<600);
+}
+async function detectLoop(){
+  while(true){
+    if(st==='play'&&model&&cam.readyState>=2){try{upd(await model.detect(cam,6,.45))}catch(_){}}
+    await new Promise(r=>setTimeout(r,50));
+  }
+}
+function shoot(){
+  if(st!=='play'||reloadT>0||cd>0)return;
+  if(ammo<=0){reload();return}
+  ammo--;shots++;cd=.16;rec=1;beam=1;beep(660,.09,'sawtooth',.06);vib(15);
+  const cx=W/2,cy=H/2,t=people.find(p=>cx>=p.x-8&&cx<=p.x+p.w+8&&cy>=p.y-8&&cy<=p.y+p.h+8);
+  if(t){
+    const dmg=25+Math.floor(Math.random()*36);hits++;t.hp-=dmg;t.fl=1;
+    pops.push({x:cx+(Math.random()*40-20),y:cy-34,v:dmg,l:1});beep(980,.07,'triangle',.07);
+    if(t.hp<=0){kills++;people.splice(people.indexOf(t),1);beep(220,.25,'sawtooth',.08);vib(60);if(kills>=WIN)finish(true)}
+  }
+  if(ammo===0)reload();
+}
+function reload(){if(reloadT>0||ammo===MAXA||st!=='play')return;reloadT=1.1;beep(300,.12,'square',.04)}
+function finish(win){
+  st='end';document.body.classList.remove('play');$('hud').hidden=$('fire').hidden=$('reload').hidden=true;$('tip').hidden=true;
+  const sec=Math.round((performance.now()-t0)/1000),acc=shots?Math.round(hits/shots*100):0,c=win?YOU:FOE;
+  $('ov').innerHTML='<h1><span style="color:'+c+';text-shadow:0 0 24px '+c+'">'+(win?'Victory':'Defeat')+'</span></h1>'+
+   '<div class="stats"><div><b>'+kills+'</b>eliminated</div><div><b>'+acc+'%</b>accuracy</div><div><b>'+sec+'s</b>time</div></div>'+
+   '<button class="go" id="again">Play again</button>';
+  $('ov').hidden=false;$('again').onclick=begin;
+}
+function begin(){reset();st='play';document.body.classList.add('play');goFull();$('ov').hidden=true;$('hud').hidden=$('fire').hidden=$('reload').hidden=false;tip('Point at a friend and tap Fire',4)}
+function update(dt){
+  cd=Math.max(0,cd-dt);rec=Math.max(0,rec-dt*6);beam=Math.max(0,beam-dt*8);hitFlash=Math.max(0,hitFlash-dt*2.2);
+  if(reloadT>0){reloadT-=dt;if(reloadT<=0){ammo=MAXA;reloadT=0}}
+  const k=1-Math.exp(-dt*16);for(const p of people){p.fl=Math.max(0,p.fl-dt*4);p.x+=(p.tx-p.x)*k;p.y+=(p.ty-p.y)*k;p.w+=(p.tw-p.w)*k;p.h+=(p.th-p.h)*k}
+  for(const q of pops){q.y-=70*dt;q.l-=dt*1.1}pops=pops.filter(q=>q.l>0);
+  if(tipT>0){tipT-=dt;if(tipT<=0)$('tip').hidden=true}
+  $('hp').style.width=hp+'%';$('kills').textContent=kills+'/'+WIN;$('ammo').textContent=reloadT>0?'···':ammo;$('vig').style.opacity=hitFlash;
+}
+function drawP(p){
+  const x1=Math.max(6,p.x),y1=Math.max(46,p.y),x2=Math.min(W-6,p.x+p.w),y2=Math.min(H-6,p.y+p.h),w=x2-x1,h=y2-y1;
+  if(w<20||h<20)return;
+  g.save();g.strokeStyle=FOE;g.lineWidth=3;g.shadowColor=FOE;g.shadowBlur=14;
+  const L=Math.min(30,w/3,h/3);
+  [[x1,y1,1,1],[x2,y1,-1,1],[x1,y2,1,-1],[x2,y2,-1,-1]].forEach(([x,y,a,b])=>{g.beginPath();g.moveTo(x+a*L,y);g.lineTo(x,y);g.lineTo(x,y+b*L);g.stroke()});
+  g.shadowBlur=0;
+  if(p.fl>0){g.fillStyle='rgba(255,61,154,'+(p.fl*.35)+')';g.fillRect(x1,y1,w,h)}
+  const by=Math.max(y1-14,40);
+  g.fillStyle='#0009';g.fillRect(x1,by,w,9);g.fillStyle=FOE;g.fillRect(x1,by,w*Math.max(0,p.hp)/100,9);
+  g.restore();
+}
+function drawGun(){
+  const s=Math.min(1,H/460),gx=W*.68,gy=H-rec*14*s;
+  g.save();g.translate(gx,gy);g.scale(s,s);g.shadowColor=YOU;g.shadowBlur=16;g.lineWidth=2.5;g.strokeStyle=YOU;g.fillStyle='#100d26';
+  g.beginPath();g.moveTo(-26,0);g.lineTo(-20,-150);g.lineTo(-11,-178);g.lineTo(11,-178);g.lineTo(20,-150);g.lineTo(26,0);g.closePath();g.fill();g.stroke();
+  g.shadowBlur=0;g.fillStyle=YOU;g.fillRect(-3,-168,6,110);g.fillStyle=FOE;g.fillRect(-5,-186,10,9);
+  if(beam>.5){g.fillStyle='#fff';g.shadowColor=YOU;g.shadowBlur=30;g.beginPath();g.arc(0,-192,14*beam,0,6.283);g.fill()}
+  g.restore();
+  if(beam>0){g.save();g.strokeStyle=YOU;g.globalAlpha=beam;g.lineWidth=4;g.shadowColor=YOU;g.shadowBlur=16;g.beginPath();g.moveTo(gx,H-192*s);g.lineTo(W/2,H/2);g.stroke();g.restore()}
+}
+function drawCross(){
+  const lock=people.some(p=>W/2>=p.x&&W/2<=p.x+p.w&&H/2>=p.y&&H/2<=p.y+p.h),c=lock?FOE:YOU;
+  g.strokeStyle=c;g.fillStyle=c;g.lineWidth=2.5;g.shadowColor=c;g.shadowBlur=10;
+  g.beginPath();g.arc(W/2,H/2,lock?22:18,0,6.283);g.stroke();
+  for(let i=0;i<4;i++){const a=i*1.571;g.beginPath();g.moveTo(W/2+Math.cos(a)*26,H/2+Math.sin(a)*26);g.lineTo(W/2+Math.cos(a)*34,H/2+Math.sin(a)*34);g.stroke()}
+  g.beginPath();g.arc(W/2,H/2,2.5,0,6.283);g.fill();g.shadowBlur=0;
+  if(reloadT>0){g.strokeStyle='#fff';g.beginPath();g.arc(W/2,H/2,42,-1.571,-1.571+6.283*(1-reloadT/1.1));g.stroke()}
+}
+function loop(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(st==='play')update(dt);
+  g.clearRect(0,0,W,H);
+  if(st==='play'){
+    people.forEach(drawP);drawGun();drawCross();
+    g.font='700 30px "Chakra Petch",system-ui,sans-serif';g.textAlign='center';
+    for(const q of pops){g.globalAlpha=Math.max(0,q.l);g.fillStyle='#fff';g.shadowColor=FOE;g.shadowBlur=12;g.fillText(q.v,q.x,q.y);g.shadowBlur=0}
+    g.globalAlpha=1;
+  }
+  requestAnimationFrame(loop);
+}
+async function goFull(){
+  try{await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(_){}
+  try{await screen.orientation.lock('landscape')}catch(_){}
+}
+async function start(){
+  goFull();const m=$('msg');$('go').disabled=true;
+  try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(_){}
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    cam.srcObject=s;await cam.play();
+  }catch(e){m.textContent='Camera error: '+((e&&e.name)||'unknown')+'. Allow the camera in Chrome site settings, then reload.';$('go').disabled=false;return}
+  m.textContent='Loading the AI model (a few MB, first time only)…';
+  try{if(!model)model=await cocoSsd.load({base:'lite_mobilenet_v2'})}
+  catch(e){m.textContent='AI model failed to load: '+((e&&e.message)||'check your internet')+'.';$('go').disabled=false;return}
+  m.textContent='';begin();
+  if(!running){running=true;last=performance.now();requestAnimationFrame(loop);detectLoop()}
+}
+$('go').onclick=start;
+$('fire').addEventListener('pointerdown',e=>{e.preventDefault();if(!document.fullscreenElement)goFull();shoot()});
+$('reload').addEventListener('pointerdown',e=>{e.preventDefault();reload()});
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();shoot()}if(e.code==='KeyR')reload()});
+</script>
+</body>
+</html>
